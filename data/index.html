@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RFID Music Toy</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 1rem auto; padding: 0 1rem; background:#111; color:#eee; }
+    h1 { font-size: 1.4rem; }
+    section { background:#1b1b1b; border:1px solid #2a2a2a; border-radius:8px; padding:1rem; margin-bottom:1rem; }
+    button, input, select { font: inherit; padding:.4rem .6rem; border-radius:6px; border:1px solid #333; background:#222; color:#eee; }
+    button { cursor:pointer; }
+    button.danger { border-color:#622; background:#311; color:#fbb; }
+    button.danger:hover { background:#522; }
+    button.primary { border-color:#264; background:#132; color:#bfd; }
+    button.primary:hover { background:#243; }
+    .banner { background:#1a2a1a; border:1px solid #264; color:#cfd; padding:.6rem .8rem; border-radius:6px; margin-bottom:1rem; display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }
+    .banner.pulse { animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 0%,100% { background:#1a2a1a; } 50% { background:#244; } }
+    .uid { font-family: ui-monospace, monospace; color:#7fd; }
+    table { width:100%; border-collapse: collapse; }
+    th, td { text-align:left; padding:.3rem .4rem; border-bottom:1px solid #2a2a2a; }
+    .row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
+  </style>
+</head>
+<body>
+  <h1>🎵 RFID Music Toy</h1>
+
+  <div id="learnBanner" class="banner pulse" style="display:none">
+    <span>👂 Esperando tarjeta para asignar a <span id="learnFile" class="uid">-</span>...</span>
+    <button id="learnCancel" class="danger">Cancelar</button>
+  </div>
+
+  <section>
+    <h2>Última tarjeta</h2>
+    <div>UID: <span id="lastUid" class="uid">-</span></div>
+    <div>Tarjeta actual: <span id="current" class="uid">-</span></div>
+    <div>Reproduciendo: <span id="track" class="uid">-</span></div>
+  </section>
+
+  <section>
+    <h2>Subir canción</h2>
+    <form id="uploadForm" class="row">
+      <input type="file" id="file" accept="audio/mpeg,.mp3" required />
+      <button type="submit">Subir</button>
+    </form>
+    <p id="uploadStatus"></p>
+  </section>
+
+  <section>
+    <h2>Asignar tarjeta a canción</h2>
+    <div class="row">
+      <select id="songSelect"></select>
+      <button id="learnBtn" class="primary">Aprender próxima tarjeta</button>
+    </div>
+    <div class="row" style="margin-top:.6rem">
+      <input id="uidInput" placeholder="UID (hex) — manual" />
+      <button id="assignBtn">Guardar manual</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Mapeos actuales</h2>
+    <table>
+      <thead><tr><th>UID</th><th>Archivo</th><th></th></tr></thead>
+      <tbody id="mapBody"></tbody>
+    </table>
+  </section>
+
+<script>
+async function refresh() {
+  const [uid, songs, maps] = await Promise.all([
+    fetch('/api/last-uid').then(r => r.json()),
+    fetch('/api/songs').then(r => r.json()),
+    fetch('/api/mappings').then(r => r.json()),
+  ]);
+  document.getElementById('lastUid').textContent = uid.uid || '-';
+  document.getElementById('current').textContent = uid.current || '-';
+  document.getElementById('track').textContent =
+    uid.playing ? (uid.track || '(sin nombre)') : '-';
+
+  const banner = document.getElementById('learnBanner');
+  if (uid.learning) {
+    banner.style.display = 'flex';
+    document.getElementById('learnFile').textContent = uid.learnTarget || '?';
+  } else {
+    banner.style.display = 'none';
+  }
+
+  const sel = document.getElementById('songSelect');
+  sel.innerHTML = '';
+  songs.forEach(s => {
+    const o = document.createElement('option');
+    o.value = '/songs/' + s;
+    o.textContent = s;
+    sel.appendChild(o);
+  });
+
+  const tb = document.getElementById('mapBody');
+  tb.innerHTML = '';
+  Object.entries(maps).forEach(([k, v]) => {
+    const tr = document.createElement('tr');
+    const tdUid = document.createElement('td');
+    tdUid.className = 'uid';
+    tdUid.textContent = k;
+    const tdFile = document.createElement('td');
+    tdFile.textContent = v;
+    const tdAct = document.createElement('td');
+    const btn = document.createElement('button');
+    btn.className = 'danger';
+    btn.textContent = 'Borrar';
+    btn.addEventListener('click', () => deleteMapping(k));
+    tdAct.appendChild(btn);
+    tr.append(tdUid, tdFile, tdAct);
+    tb.appendChild(tr);
+  });
+}
+
+async function deleteMapping(uid) {
+  if (!confirm(`¿Borrar el mapeo de ${uid}?`)) return;
+  const r = await fetch('/api/mappings?uid=' + encodeURIComponent(uid), { method: 'DELETE' });
+  if (!r.ok) {
+    alert('Error borrando: ' + r.status);
+  }
+  refresh();
+}
+
+document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = document.getElementById('file').files[0];
+  if (!f) return;
+  const fd = new FormData();
+  fd.append('file', f, f.name);
+  document.getElementById('uploadStatus').textContent = 'Subiendo...';
+  const r = await fetch('/api/upload', { method:'POST', body: fd });
+  document.getElementById('uploadStatus').textContent = r.ok ? 'Listo' : 'Error';
+  refresh();
+});
+
+document.getElementById('assignBtn').addEventListener('click', async () => {
+  const uid = document.getElementById('uidInput').value.trim().toUpperCase();
+  const file = document.getElementById('songSelect').value;
+  if (!uid || !file) return;
+  await fetch('/api/mappings', {
+    method:'POST',
+    headers: { 'content-type':'application/json' },
+    body: JSON.stringify({ uid, file })
+  });
+  refresh();
+});
+
+document.getElementById('learnBtn').addEventListener('click', async () => {
+  const file = document.getElementById('songSelect').value;
+  if (!file) { alert('Elegí una canción primero'); return; }
+  const r = await fetch('/api/learn', {
+    method:'POST',
+    headers: { 'content-type':'application/json' },
+    body: JSON.stringify({ file })
+  });
+  if (!r.ok) alert('Error armando aprender: ' + r.status);
+  refresh();
+});
+
+document.getElementById('learnCancel').addEventListener('click', async () => {
+  await fetch('/api/learn', { method:'DELETE' });
+  refresh();
+});
+
+setInterval(refresh, 1500);
+refresh();
+</script>
+</body>
+</html>

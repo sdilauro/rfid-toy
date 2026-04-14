@@ -1,0 +1,16 @@
+# Tabla de particiones single-app para RFID Music Toy.
+# Sacamos OTA (no la usamos en un juguete que se reflashea por USB) y le damos
+# ~1.375 MB a SPIFFS para guardar las canciones MP3 directamente en la flash
+# interna del ESP32 — alcanza para 3-5 canciones cortas a 64-128 kbps.
+#
+# Layout sobre 4 MB de flash:
+#   0x009000 - 0x00E000  nvs       (20 KB)
+#   0x010000 - 0x290000  app       (2.5 MB) firmware
+#   0x290000 - 0x3F0000  spiffs    (1.375 MB) index.html + canciones
+#   0x3F0000 - 0x400000  coredump  (64 KB)
+#
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+app0,     app,  factory, 0x10000,  0x280000,
+spiffs,   data, spiffs,  0x290000, 0x160000,
+coredump, data, coredump,0x3F0000, 0x10000,
